@@ -280,30 +280,41 @@ class Request extends DataObject
      */
     private function applyMaskingOnResponse(string $content)
     {
-        $originalString = $content;
         try {
-            switch ($content) {
-                case strpos($content, 'email') !== false:
-                    $emailPattern = '/[_a-z0-9-]+(\.[_a-z0-9-]+)*@[a-z0-9-]+(\.[a-z0-9-]+)*(\.[a-z]{2,3})/';
-                    if (preg_match($emailPattern, $content, $email_string)) {
-                        //checking for first full pattern only
-                        $content = str_replace($email_string[0], '***********', $content);
-                    }
-                    break;
-                case strpos($content, 'restApiKey') !== false:
-                    if (preg_match_all("%(<restApiKey>).*?(</restApiKey>)%i", $content, $restApi)) {
-                        $content = str_replace($restApi[0], '<restApiKey>**********</restApiKey>', $content);
-                    }
-                    break;
-                default:
-                    break;
+            // Each mask is applied on its own: a switch here ran only the first matching case, so a
+            // response holding both an email and a REST API key logged the key unmasked
+            // Whole address as Magento accepts it (RFC 5322): every local-part character, including + and ',
+            // or a quoted local part; host name labels or an address literal for the domain
+            $emailLocalPart = '(?:"(?:[^"\\\\\r\n]|\\\\.)*"'
+                . '|[a-z0-9!#$%&\'*+\/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&\'*+\/=?^_`{|}~-]+)*)';
+            // A label is one possessive run that neither starts nor ends with a hyphen, so a long hyphenated
+            // host cannot exhaust PCRE backtracking; xn-- comes first so a punycode TLD is masked whole
+            $emailDomain = '(?:(?:(?!-)[a-z0-9-]++(?<!-)\.)+(?:xn--[a-z0-9-]+|[a-z]{2,})'
+                . '|\[[a-f0-9:.]+\])';
+            // The lookbehind starts a match only at the beginning of a run of address characters, so the
+            // whole local part is masked and scanning stays linear on long runs without an address
+            $emailPattern = '/(?<![a-z0-9!#$%&\'*+\/=?^_`{|}~.-])' . $emailLocalPart . '@' . $emailDomain . '/i';
+            $masked = preg_replace($emailPattern, '***********', $content);
+            if (null === $masked) {
+                throw new Exception('Email masking failed, PCRE error ' . preg_last_error());
             }
+            $content = $masked;
+
+            $masked = preg_replace(
+                '%<restApiKey>.*?</restApiKey>%is',
+                '<restApiKey>**********</restApiKey>',
+                $content
+            );
+            if (null === $masked) {
+                throw new Exception('REST API key masking failed, PCRE error ' . preg_last_error());
+            }
+            $content = $masked;
         } catch (Exception $e) {
             $this->logger->error(
                 sprintf("Exception while masking: %s", $e->getMessage())
             );
 
-            return $originalString;
+            return '[response not logged: masking failed]';
         }
 
         return $content;
