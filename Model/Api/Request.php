@@ -263,7 +263,8 @@ class Request extends DataObject
         $client = $this->httpClientFactory->create();
         $client->setUri($this->getEndpoint());
         $client->setMethod($this->getMethod());
-        $client->setOptions(['sslverifypeer' => false]);
+        // Verify Klevu's TLS certificate: requests carry the REST API key and catalogue data
+        $client->setOptions(['sslverifypeer' => true, 'sslverifypeername' => true]);
         if (!empty($this->getHeaders())) {
             $client->setHeaders($this->getHeaders());
         }
