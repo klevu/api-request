@@ -283,7 +283,17 @@ class Request extends DataObject
         try {
             // Each mask is applied on its own: a switch here ran only the first matching case, so a
             // response holding both an email and a REST API key logged the key unmasked
-            $emailPattern = '/[_a-z0-9-]+(\.[_a-z0-9-]+)*@[a-z0-9-]+(\.[a-z0-9-]+)*(\.[a-z]{2,})/i';
+            // Whole address as Magento accepts it (RFC 5322): every local-part character, including + and ',
+            // or a quoted local part; host name labels or an address literal for the domain
+            $emailLocalPart = '(?:"(?:[^"\\\\\r\n]|\\\\.)*"'
+                . '|[a-z0-9!#$%&\'*+\/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&\'*+\/=?^_`{|}~-]+)*)';
+            // A label is one possessive run that neither starts nor ends with a hyphen, so a long hyphenated
+            // host cannot exhaust PCRE backtracking; xn-- comes first so a punycode TLD is masked whole
+            $emailDomain = '(?:(?:(?!-)[a-z0-9-]++(?<!-)\.)+(?:xn--[a-z0-9-]+|[a-z]{2,})'
+                . '|\[[a-f0-9:.]+\])';
+            // The lookbehind starts a match only at the beginning of a run of address characters, so the
+            // whole local part is masked and scanning stays linear on long runs without an address
+            $emailPattern = '/(?<![a-z0-9!#$%&\'*+\/=?^_`{|}~.-])' . $emailLocalPart . '@' . $emailDomain . '/i';
             $masked = preg_replace($emailPattern, '***********', $content);
             if (null === $masked) {
                 throw new Exception('Email masking failed, PCRE error ' . preg_last_error());
